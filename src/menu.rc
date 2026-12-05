@@ -56,6 +56,7 @@ main MENU
             MENUITEM "Empty", IDM_LOAD_RECENT_9
             MENUITEM "Empty", IDM_LOAD_RECENT_10
         }
+        MENUITEM "Start Without Game", IDM_START_WITHOUT_GAME
         MENUITEM SEPARATOR
         MENUITEM "Pause Game", IDM_PAUSE_GAME
         MENUITEM "Resume Game", IDM_RESUME_GAME

@@ -59,7 +59,7 @@ along with RALibretro.  If not, see <http://www.gnu.org/licenses/>.
 HWND g_mainWindow;
 Application app;
 
-#define CDROM_MENU_INDEX 10
+#define CDROM_MENU_INDEX 11
 
 static void s_onRotationChanged(Video::Rotation oldRotation, Video::Rotation newRotation)
 {
@@ -886,6 +886,9 @@ bool Application::loadCore(const std::string& coreName)
   while (menuItemCount > 1)
     DeleteMenu(_cdRomMenu, --menuItemCount, MF_BYPOSITION);
 
+
+  EnableMenuItem(_menu, IDM_START_WITHOUT_GAME, _core.getSupportsNoGame() ? MF_ENABLED : MF_DISABLED);
+
   return true;
 }
 
@@ -979,6 +982,8 @@ void Application::updateMenu()
   enableSlots();
   enableRecent();
 
+  EnableMenuItem(_menu, IDM_START_WITHOUT_GAME, _core.getSupportsNoGame() ? MF_ENABLED : MF_DISABLED);
+
   if (_fsm.currentState() == Fsm::State::CoreLoaded)
   {
     char msg[256];
@@ -1009,6 +1014,45 @@ bool Application::loadGame(const std::string& path)
   bool loaded;
   bool iszip = (path.length() > 4 && stricmp(&path.at(path.length() - 4), ".zip") == 0);
   bool issupportedzip = false;
+
+  if (path.empty() && _core.getSupportsNoGame())
+  {
+    _fsm.unloadGame();
+
+    std::string errorBuffer;
+    loaded = _core.loadGame("", NULL, 0, &errorBuffer);
+    if (!loaded)
+    {
+      // The most common cause of failure is missing system files.
+      _logger.debug(TAG "Direct boot failure (%s)", info ? info->library_name : "Unknown");
+
+      if (!errorBuffer.empty())
+      {
+        errorBuffer = "Direct boot error.\n\n" + errorBuffer;
+        MessageBox(g_mainWindow, errorBuffer.c_str(), "Core Error", MB_OK);
+      }
+      else
+      {
+        MessageBox(g_mainWindow, "Direct boot error.\n\nPlease ensure that required system files are present and restart.", "Core Error", MB_OK);
+      }
+
+      // A failure in loadGame typically destroys the core.
+      if (_core.getSystemInfo()->library_name == NULL)
+        _fsm.unloadCore();
+
+      return false;
+    }
+
+    RA_SetConsoleID((unsigned)_system);
+    RA_ClearMemoryBanks();
+    refreshMemoryMap();
+    romUnloaded(&_logger);
+
+    _validSlots = 0;
+    _input.autoAssign();
+
+    return true;
+  }
 
   /* make sure none of the forbidden settings are set */
   if (!_config.validateSettingsForHardcore(_core.getSystemInfo()->library_name, _system, true))
@@ -1596,11 +1640,23 @@ void Application::loadGame()
     /* some cores need to be reset to flush any previous state information */
     /* this also ensures the disc menu is reset if the core built it dynamically */
     /* ASSERT: loadCore will unload the current core, even if it's the same core */
-    if (_core.gameLoaded())
-      _fsm.loadCore(_coreName);
+    if (_core.gameLoaded()) {
+      if (!_fsm.loadCore(_coreName))
+        return;
+    }
 
     _fsm.loadGame(path);
   }
+}
+
+void Application::startWithoutGame()
+{
+  if (_core.gameLoaded()) {
+    if (!_fsm.loadCore(_coreName))
+      return;
+  }
+
+  _fsm.loadGame("");
 }
 
 void Application::enableItems(const UINT* items, size_t count, UINT enable)
@@ -2379,6 +2435,10 @@ void Application::handle(const SDL_SysWMEvent* syswm)
         _system = 0;
       break;
     }
+
+    case IDM_START_WITHOUT_GAME:
+      startWithoutGame();
+      break;
     
     case IDM_CD_OPEN_TRAY:
       toggleTray();
