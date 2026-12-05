@@ -93,3 +93,4 @@ along with RALibretro.  If not, see <http://www.gnu.org/licenses/>.
 #define IDM_SAVING_CONFIG                       40019
 #define IDM_EMULATOR_CONFIG                     40020
 #define IDM_INPUT_BACKGROUND_INPUT              40021
+#define IDM_START_WITHOUT_GAME                  40022
