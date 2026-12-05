@@ -1049,6 +1049,7 @@ bool Application::loadGame(const std::string& path)
     romUnloaded(&_logger);
 
     _validSlots = 0;
+    _input.autoAssign();
 
     return true;
   }
@@ -1639,8 +1640,10 @@ void Application::loadGame()
     /* some cores need to be reset to flush any previous state information */
     /* this also ensures the disc menu is reset if the core built it dynamically */
     /* ASSERT: loadCore will unload the current core, even if it's the same core */
-    if (_core.gameLoaded())
-      _fsm.loadCore(_coreName);
+    if (_core.gameLoaded()) {
+      if (!_fsm.loadCore(_coreName))
+        return;
+    }
 
     _fsm.loadGame(path);
   }
@@ -1648,8 +1651,10 @@ void Application::loadGame()
 
 void Application::startWithoutGame()
 {
-  if (_core.gameLoaded())
-    _fsm.loadCore(_coreName);
+  if (_core.gameLoaded()) {
+    if (!_fsm.loadCore(_coreName))
+      return;
+  }
 
   _fsm.loadGame("");
 }
