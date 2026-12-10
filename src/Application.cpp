@@ -2690,7 +2690,11 @@ void Application::handle(const KeyBinds::Action action, unsigned extra)
 
   // Emulation speed
   case KeyBinds::Action::kStep:
-    _fsm.step();
+    if (!_fsm.step())
+    {
+      if (hardcore())
+        _video.showMessage("Cannot frame step when hardcore is enabled.", 120);
+    }
     updateSpeedIndicator();
     break;
 
@@ -2722,8 +2726,12 @@ void Application::handle(const KeyBinds::Action action, unsigned extra)
     }
     else
     {
-      // not paused, pause without overlay (will fail silently in hardcore)
-      _fsm.pauseGameNoOvl();
+      // not paused, pause without overlay
+      if (!_fsm.pauseGameNoOvl())
+      {
+        if (hardcore())
+          _video.showMessage("Cannot pause when hardcore is enabled. Use Show Overlay instead.", 180);
+      }
     }
     updateSpeedIndicator();
 
