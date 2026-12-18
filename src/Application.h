@@ -96,6 +96,7 @@ protected:
   void        pauseForBadPerformance();
 
   void        loadGame();
+  void        startWithoutGame();
   void        enableItems(const UINT* items, size_t count, UINT enable);
   void        enableSlots();
   void        enableRecent();

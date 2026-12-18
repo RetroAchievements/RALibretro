@@ -541,7 +541,7 @@ bool libretro::Core::loadGame(const char* game_path, void* data, size_t size, st
     CoreErrorLogger errorLogger(_logger, errorBuffer);
     libretro::LoggerComponent* oldLogger = _logger;
     _logger = &errorLogger;
-    result = _core.loadGame(&game);
+    result = _core.loadGame(game_path[0] ? &game : NULL);
     _logger = oldLogger;
   }
 
