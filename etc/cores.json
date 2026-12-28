@@ -567,7 +567,7 @@
   },
   "mednafen_saturn_libretro":{
     "name": "Beetle Saturn",
-    "extensions": "m3u|cue",
+    "extensions": "m3u|cue|chd",
     "systems": [39]
   },
   "mednafen_supafaust_libretro":{
