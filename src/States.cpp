@@ -31,6 +31,10 @@ along with RALibRetro.  If not, see <http://www.gnu.org/licenses/>.
 #include <rcheevos/include/rc_consoles.h>
 #include <miniz.h>
 
+#ifdef HAVE_CHD
+#include <libchdr/deps/zstd-1.5.7/zstd.h>
+#endif
+
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winuser.h>
@@ -305,6 +309,8 @@ bool States::loadRAState1(unsigned char* input, size_t size, std::string& errorB
     if (memcmp(marker, RASTATE_MEM_BLOCK, 4) == 0)
     {
       ret = _core->unserialize(input, block_size, &errorBuffer);
+      if (!ret)
+        _logger->warn("Core unserialize failed");
     }
     else if (memcmp(marker, RASTATE_CHEEVOS_BLOCK, 4) == 0)
     {
@@ -339,36 +345,63 @@ bool States::loadRAState1(unsigned char* input, size_t size, std::string& errorB
   return ret;
 }
 
-static void* decompressRzip(uint8_t* data, size_t* size, Logger* logger)
+static void* decompressRzip(uint8_t* data, size_t* size, std::string& sErrorMessage, Logger* logger)
 {
   const uint32_t headerSize = 20;
+  uint8_t* decompressed = nullptr;
+  uint64_t decompressedSize = 0;
+  uint8_t* writePtr = nullptr;
+  uint64_t remaining = 0;
 
   if (memcmp(data, "#RZIPv", 6) != 0 || data[7] != '#')
     return NULL;
 
-  if (data[6] != 1)
+#ifdef HAVE_CHD
+  ZSTD_DCtx* zstd_ctx = nullptr;
+#endif
+
+  const int version = (int)data[6];
+  switch (version)
   {
-    logger->warn(TAG "Unsupported rzip version: %d", (int)data[6]);
-    return NULL;
+    case 1:
+      break;
+
+#ifdef HAVE_CHD
+    case 2:
+      zstd_ctx = ZSTD_createDCtx();
+      if (!zstd_ctx)
+      {
+        logger->error("Failed to create zstd context");
+        return NULL;
+      }
+      break;
+#endif
+
+    default:
+      sErrorMessage = "Unsupported rzip version: " + std::to_string(version);
+      logger->warn(TAG "Unsupported rzip version: %d", version);
+      return NULL;
   }
 
   const uint32_t chunkSize = (data[11] << 24) | (data[10] << 16) | (data[9] << 8) | (data[8]);
   if (chunkSize == 0)
-    return NULL;
+    goto cleanup;
 
-  uint64_t decompressedSize = ((uint64_t)data[19] << 56) | ((uint64_t)data[18] << 48) |
+  decompressedSize = ((uint64_t)data[19] << 56) | ((uint64_t)data[18] << 48) |
     ((uint64_t)data[17] << 40) | ((uint64_t)data[16] << 32) | ((uint64_t)data[15] << 24) |
     ((uint64_t)data[14] << 16) | ((uint64_t)data[13] << 8) | ((uint64_t)data[12]);
   if (decompressedSize == 0)
-    return NULL;
+    goto cleanup;
 
-  uint8_t* decompressed = (uint8_t*)malloc(decompressedSize);
+  decompressed = (uint8_t*)malloc(decompressedSize);
   if (decompressed == NULL)
-    return NULL;
+  {
+    logger->error("Failed to allocate %zu decompression buffer", (size_t)decompressedSize);
+    goto cleanup;
+  }
 
-  uint8_t* writePtr = decompressed;
-  uint64_t remaining = decompressedSize;
-  mz_stream stream;
+  writePtr = decompressed;
+  remaining = decompressedSize;
 
   data += headerSize;
   do {
@@ -377,46 +410,100 @@ static void* decompressRzip(uint8_t* data, size_t* size, Logger* logger)
     if (compressedChunkSize == 0)
     {
       free(decompressed);
-      return NULL;
+      decompressed = nullptr;
+      goto cleanup;
     }
 
-    memset(&stream, 0, sizeof(stream));
-    stream.next_in = data + compressedChunkHeaderSize;
-    stream.avail_in = compressedChunkSize;
-    stream.next_out = writePtr;
-    stream.avail_out = (uint32_t)remaining;
-
-    int result = mz_inflateInit2(&stream, MZ_DEFAULT_WINDOW_BITS);
-    if (result == MZ_OK)
+    bool success = true;
+    size_t bytesWritten = 0;
+    switch (version)
     {
-      result = mz_inflate(&stream, MZ_FINISH);
-      mz_inflateEnd(&stream);
+      case 1: // deflate
+      {
+        mz_stream stream;
+        memset(&stream, 0, sizeof(stream));
+        stream.next_in = data + compressedChunkHeaderSize;
+        stream.avail_in = compressedChunkSize;
+        stream.next_out = writePtr;
+        stream.avail_out = (uint32_t)remaining;
+
+        int result = mz_inflateInit2(&stream, MZ_DEFAULT_WINDOW_BITS);
+        if (result == MZ_OK)
+        {
+          result = mz_inflate(&stream, MZ_FINISH);
+          mz_inflateEnd(&stream);
+        }
+
+        if (result != MZ_OK && result != MZ_STREAM_END)
+        {
+          logger->error(TAG "miniz error %d", result);
+          success = false;
+        }
+        else
+        {
+          bytesWritten = stream.total_out;
+        }
+
+        break;
+      }
+
+#ifdef HAVE_CHD
+      case 2: // zstd
+      {
+        ZSTD_outBuffer output = { writePtr, remaining, 0 };
+        ZSTD_inBuffer input = { data + compressedChunkHeaderSize, compressedChunkSize, 0 };
+        while (input.pos < input.size)
+        {
+          const size_t result = ZSTD_decompressStream(zstd_ctx, &output, &input);
+          if (ZSTD_isError(result))
+          {
+            logger->error("zstd error: %s\n", ZSTD_getErrorName(result));
+            success = false;
+            break;
+          }
+        }
+
+        bytesWritten = output.pos;
+        break;
+      }
+#endif
+
+      default:
+        success = false;
+        break;
     }
 
-    if (result != MZ_OK && result != MZ_STREAM_END)
+    if (!success)
     {
-      logger->error(TAG "miniz error %d", result);
       free(decompressed);
-      return NULL;
+      decompressed = nullptr;
+      goto cleanup;
     }
 
-    // expectation: stream.total_out == remaining (done) or stream.total_out == chunk_size (more to go)
-    if (remaining <= stream.total_out)
+    // expectation: bytesWritten == remaining (done) or bytesWritten == chunkSize (more to go)
+    if (remaining <= bytesWritten)
       break;
 
-    // ASSERT: stream.total_out == chunk_size
-    remaining -= stream.total_out;
-    writePtr += stream.total_out;
+    // ASSERT: bytesWritten == chunk_size
+    remaining -= bytesWritten;
+    writePtr += bytesWritten;
 
     data += (compressedChunkSize + compressedChunkHeaderSize);
   } while (true);
 
   *size = decompressedSize;
+
+cleanup:
+#ifdef HAVE_CHD
+  ZSTD_freeDCtx(zstd_ctx);
+#endif
   return decompressed;
 }
 
 bool States::loadState(const std::string& path)
 {
+  std::string errorBuffer;
+
   if (!RA_WarnDisableHardcore("load a state"))
   {
     _logger->warn(TAG "Hardcore mode is active, can't load state");
@@ -433,20 +520,24 @@ bool States::loadState(const std::string& path)
 
   if (memcmp(data, "#RZIPv", 6) == 0)
   {
-    void* decompressed = decompressRzip((uint8_t*)data, &size, _logger);
+    void* decompressed = decompressRzip((uint8_t*)data, &size, errorBuffer, _logger);
     free(data);
 
     if (decompressed == NULL)
     {
       _logger->error(TAG "Failed to decompress rzip save state");
-      MessageBox(g_mainWindow, "Failed to decompress rzip save state", "RALibRetro", MB_OK);
+      if (errorBuffer.empty())
+        errorBuffer = "Failed to decompress rzip save state";
+      else
+        errorBuffer.insert(0, "Failed to decompress rzip save state:\r\n");
+
+      MessageBox(g_mainWindow, errorBuffer.c_str(), "RALibRetro", MB_OK);
       return false;
     }
 
     data = decompressed;
   }
 
-  std::string errorBuffer;
   bool ret = true;
   if (memcmp(data, "RASTATE", 7) != 0)
   {
