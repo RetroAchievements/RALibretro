@@ -349,6 +349,9 @@ static void* decompressRzip(uint8_t* data, size_t* size, std::string& sErrorMess
 {
   const uint32_t headerSize = 20;
   uint8_t* decompressed = nullptr;
+  uint64_t decompressedSize = 0;
+  uint8_t* writePtr = nullptr;
+  uint64_t remaining = 0;
 
   if (memcmp(data, "#RZIPv", 6) != 0 || data[7] != '#')
     return NULL;
@@ -384,7 +387,7 @@ static void* decompressRzip(uint8_t* data, size_t* size, std::string& sErrorMess
   if (chunkSize == 0)
     goto cleanup;
 
-  uint64_t decompressedSize = ((uint64_t)data[19] << 56) | ((uint64_t)data[18] << 48) |
+  decompressedSize = ((uint64_t)data[19] << 56) | ((uint64_t)data[18] << 48) |
     ((uint64_t)data[17] << 40) | ((uint64_t)data[16] << 32) | ((uint64_t)data[15] << 24) |
     ((uint64_t)data[14] << 16) | ((uint64_t)data[13] << 8) | ((uint64_t)data[12]);
   if (decompressedSize == 0)
@@ -397,8 +400,8 @@ static void* decompressRzip(uint8_t* data, size_t* size, std::string& sErrorMess
     goto cleanup;
   }
 
-  uint8_t* writePtr = decompressed;
-  uint64_t remaining = decompressedSize;
+  writePtr = decompressed;
+  remaining = decompressedSize;
 
   data += headerSize;
   do {
@@ -456,6 +459,7 @@ static void* decompressRzip(uint8_t* data, size_t* size, std::string& sErrorMess
           {
             logger->error("zstd error: %s\n", ZSTD_getErrorName(result));
             success = false;
+            break;
           }
         }
 
